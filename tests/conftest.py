@@ -21,6 +21,8 @@ ADDRESS = "C0:28:8D:00:11:22"
 ADAPTER = "00:1A:7D:00:33:44"
 ADV_ON = bytes.fromhex("011064004002000000000000c0288d00112228")
 ADV_STANDBY = bytes.fromhex("011064000002001a7d003344c0288d00112228")
+#: ADV_ON with the external power flag (byte 2 = 0xE4: 100 % on the charger).
+ADV_ON_PLUGGED_IN = bytes.fromhex("0110e4004002000000000000c0288d00112228")
 
 
 def make_service_info(

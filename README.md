@@ -7,6 +7,7 @@ Power and battery for **Ultimate Ears BOOM / MEGABOOM** speakers over Bluetooth 
 | `switch.<name>_power` | Wake the speaker / put it in standby |
 | `sensor.<name>_battery` | Battery % |
 | `binary_sensor.<name>_audio_connected` | On while the speaker has an audio (A2DP) connection to some host |
+| `binary_sensor.<name>_plugged_in` | On while the speaker is on USB power (turns off 10 s after it's unplugged) |
 
 State comes passively from the speaker's advertisements, so the speaker isn't polled and its battery isn't drained.
 When you switch it on, the speaker connects its audio to the Bluetooth adapter that HA used. Pair it with that host first.

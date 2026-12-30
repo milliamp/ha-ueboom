@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
 from pyueboom import UEBoomConnectionError
 
 from .bluetooth_helpers import inject_bluetooth_service_info
-from .conftest import ADAPTER, ADDRESS, ADV_STANDBY, make_service_info
+from .conftest import ADAPTER, ADDRESS, ADV_ON, ADV_ON_PLUGGED_IN, ADV_STANDBY, make_service_info
 
 SWITCH = "switch.my_boom_power"
 BATTERY = "sensor.my_boom_battery"
@@ -151,3 +153,50 @@ async def test_turn_on_from_standby_powers_on(
         await hass.services.async_call("switch", "turn_on", {ATTR_ENTITY_ID: SWITCH}, blocking=True)
     mock_gatt["power_on"].assert_awaited_once()
     connect.assert_not_awaited()
+
+
+PLUGGED_IN = "binary_sensor.my_boom_plugged_in"
+
+
+async def _advertise(hass: HomeAssistant, data: bytes) -> None:
+    inject_bluetooth_service_info(hass, make_service_info(manufacturer_data=data))
+    await hass.async_block_till_done()
+
+
+async def test_battery_ignores_external_power_flag(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_gatt: dict[str, AsyncMock]
+) -> None:
+    """Byte 2 = 0xE4 on the charger is 100 %, not 228 %."""
+    await _setup(hass, config_entry)
+    await _advertise(hass, ADV_ON_PLUGGED_IN)
+    assert hass.states.get(BATTERY).state == "100"
+
+
+async def test_plugged_in_debounced(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_gatt: dict[str, AsyncMock]
+) -> None:
+    """Plugged in turns on at once and off only after the flag stays clear."""
+    await _setup(hass, config_entry)
+    assert hass.states.get(PLUGGED_IN).state == STATE_OFF
+
+    await _advertise(hass, ADV_ON_PLUGGED_IN)
+    assert hass.states.get(PLUGGED_IN).state == STATE_ON
+
+    # A full battery on the charger: the flag clears for ~1 s, then returns.
+    await _advertise(hass, ADV_ON)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+    await hass.async_block_till_done()
+    assert hass.states.get(PLUGGED_IN).state == STATE_ON
+    await _advertise(hass, ADV_ON_PLUGGED_IN)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+    await hass.async_block_till_done()
+    assert hass.states.get(PLUGGED_IN).state == STATE_ON
+
+    # Unplugged: off once the flag has been clear for 10 s.
+    await _advertise(hass, ADV_ON)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=9))
+    await hass.async_block_till_done()
+    assert hass.states.get(PLUGGED_IN).state == STATE_ON
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
+    await hass.async_block_till_done()
+    assert hass.states.get(PLUGGED_IN).state == STATE_OFF

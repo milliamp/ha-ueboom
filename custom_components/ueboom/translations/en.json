@@ -27,6 +27,9 @@
     "binary_sensor": {
       "audio_connected": {
         "name": "Audio connected"
+      },
+      "plugged_in": {
+        "name": "Plugged in"
       }
     }
   },
