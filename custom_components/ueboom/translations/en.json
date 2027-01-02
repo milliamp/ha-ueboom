@@ -6,11 +6,18 @@
         "description": "Choose a speaker. It has to be paired with this Home Assistant host (or in range of a Bluetooth proxy) and in range.",
         "data": {
           "address": "Speaker"
+        },
+        "data_description": {
+          "address": "Only speakers that are in range and not already added are listed."
         }
       },
       "bluetooth_confirm": {
         "description": "Set up {name}?"
       }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the speaker. Move it closer to Home Assistant or a Bluetooth proxy, then try again.",
+      "unknown": "Unexpected error. Check the Home Assistant log for details."
     },
     "abort": {
       "already_configured": "Device is already configured",
