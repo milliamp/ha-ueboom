@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -9,12 +10,16 @@ import voluptuous as vol
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
+    async_last_service_info,
 )
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS
-from pyueboom import UEBoomAdvertisement
+from pyueboom import CharacteristicMissingError, UEBoom, UEBoomAdvertisement, UEBoomError
+from pyueboom.transport import bluez_adapter
 
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 DEFAULT_NAME = "UE BOOM"
 
@@ -38,6 +43,24 @@ class UEBoomConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery: BluetoothServiceInfoBleak | None = None
         self._discovered: dict[str, BluetoothServiceInfoBleak] = {}
 
+    async def _async_test_connection(self, info: BluetoothServiceInfoBleak) -> str | None:
+        """Read the speaker's state; return an error key if that fails."""
+        # The form may have been open for a while: prefer the newest sighting.
+        info = async_last_service_info(self.hass, info.address, connectable=True) or info
+        local = bluez_adapter(info.device) is not None
+        boom = UEBoom(info.device, adapter_address=info.source if local else None)
+        try:
+            await boom.update()
+        except CharacteristicMissingError:
+            return "not_supported"
+        except (UEBoomError, TimeoutError) as err:
+            _LOGGER.debug("%s: connection test failed: %s", info.address, err)
+            return "cannot_connect"
+        except Exception:
+            _LOGGER.exception("Unexpected error while connecting to %s", info.address)
+            return "unknown"
+        return None
+
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
     ) -> ConfigFlowResult:
@@ -56,24 +79,37 @@ class UEBoomConfigFlow(ConfigFlow, domain=DOMAIN):
         """Confirm adding a discovered speaker."""
         assert self._discovery is not None
         title = _title(self._discovery)
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(
-                title=title, data={CONF_ADDRESS: self._discovery.address}
-            )
+            error = await self._async_test_connection(self._discovery)
+            if error is None:
+                return self.async_create_entry(
+                    title=title, data={CONF_ADDRESS: self._discovery.address}
+                )
+            if error == "not_supported":
+                return self.async_abort(reason=error)
+            errors["base"] = error
         self._set_confirm_only()
         return self.async_show_form(
-            step_id="bluetooth_confirm", description_placeholders={"name": title}
+            step_id="bluetooth_confirm",
+            description_placeholders={"name": title},
+            errors=errors,
         )
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Pick a speaker from those currently advertising."""
+        errors: dict[str, str] = {}
         if user_input is not None:
             address = user_input[CONF_ADDRESS]
             await self.async_set_unique_id(address, raise_on_progress=False)
             self._abort_if_unique_id_configured()
-            return self.async_create_entry(
-                title=_title(self._discovered[address]), data={CONF_ADDRESS: address}
-            )
+            info = self._discovered[address]
+            error = await self._async_test_connection(info)
+            if error is None:
+                return self.async_create_entry(title=_title(info), data={CONF_ADDRESS: address})
+            if error == "not_supported":
+                return self.async_abort(reason=error)
+            errors["base"] = error
 
         configured = self._async_current_ids(include_ignore=False)
         for info in async_discovered_service_info(self.hass, connectable=True):
@@ -94,4 +130,5 @@ class UEBoomConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 }
             ),
+            errors=errors,
         )
