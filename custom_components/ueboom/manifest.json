@@ -28,5 +28,5 @@
   "requirements": [
     "https://github.com/milliamp/pyueboom/releases/download/v0.2.1/pyueboom-0.2.1-py3-none-any.whl#pyueboom==0.2.1"
   ],
-  "version": "0.2.1"
+  "version": "0.2.2"
 }

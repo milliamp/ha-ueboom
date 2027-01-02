@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="37 30 120 120" width="512" height="512">
+  <!-- Source of custom_components/ueboom/brand/icon*.png -->
+  <ellipse cx="72" cy="40" rx="30" ry="9" fill="#13796B"/>
+  <path d="M42 40 L42 140 A30 9 0 0 0 102 140 L102 40 Z" fill="#1A9E8C"/>
+  <ellipse cx="72" cy="40" rx="30" ry="9" fill="#0F5F54"/>
+  <g stroke="#13796B" stroke-width="2.5" stroke-linecap="round" opacity="0.55">
+    <line x1="50" y1="60" x2="50" y2="136"/>
+    <line x1="58" y1="60" x2="58" y2="140"/>
+    <line x1="66" y1="60" x2="66" y2="142"/>
+    <line x1="74" y1="60" x2="74" y2="142"/>
+    <line x1="82" y1="60" x2="82" y2="142"/>
+    <line x1="90" y1="60" x2="90" y2="140"/>
+  </g>
+  <g fill="none" stroke="#1A9E8C" stroke-width="7" stroke-linecap="round">
+    <path d="M118 72 A28 28 0 0 1 118 112"/>
+    <path d="M134 58 A46 46 0 0 1 134 126"/>
+  </g>
+</svg>
