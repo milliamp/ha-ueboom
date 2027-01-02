@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
-import time
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.passive_update_coordinator import (
     PassiveBluetoothDataUpdateCoordinator,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 from pyueboom import UEBoom, UEBoomError, UEBoomState, bluez
 
 from .const import DOMAIN, PENDING_POWER_TIMEOUT
@@ -48,17 +49,35 @@ class UEBoomCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.adapter = adapter
         self.gatt_state: UEBoomState | None = None
         self._pending_on: bool | None = None
-        self._pending_since = 0.0
+        self._cancel_pending_timeout: CALLBACK_TYPE | None = None
         self._unavailable_logged = False
+        entry.async_on_unload(self._async_clear_pending)
 
     @property
     def is_on(self) -> bool | None:
         """Return the power state, preferring a just-sent command until confirmed."""
         if self._pending_on is not None:
-            if time.monotonic() - self._pending_since < PENDING_POWER_TIMEOUT:
-                return self._pending_on
-            self._pending_on = None
+            return self._pending_on
         return self.boom.is_on
+
+    @callback
+    def _async_clear_pending(self) -> None:
+        """Stop waiting for the speaker to confirm a command."""
+        self._pending_on = None
+        if self._cancel_pending_timeout is not None:
+            self._cancel_pending_timeout()
+            self._cancel_pending_timeout = None
+
+    @callback
+    def _async_pending_timed_out(self, _now: datetime) -> None:
+        """Go back to the advertised state: the speaker ignored the command.
+
+        Repeated advertisements don't reach us, so nothing else would correct it.
+        """
+        _LOGGER.debug("%s: power command was not confirmed", self.address)
+        self._cancel_pending_timeout = None
+        self._pending_on = None
+        self.async_update_listeners()
 
     @callback
     def _async_handle_unavailable(self, service_info: bluetooth.BluetoothServiceInfoBleak) -> None:
@@ -82,7 +101,7 @@ class UEBoomCoordinator(PassiveBluetoothDataUpdateCoordinator):
             service_info.device, service_info.advertisement
         )
         if self._pending_on is not None and self.boom.is_on == self._pending_on:
-            self._pending_on = None
+            self._async_clear_pending()
         super()._async_handle_bluetooth_event(service_info, change)
 
     async def async_refresh_device_info(self) -> None:
@@ -112,6 +131,9 @@ class UEBoomCoordinator(PassiveBluetoothDataUpdateCoordinator):
                 translation_key="power_failed",
                 translation_placeholders={"name": self.entry.title, "error": str(err)},
             ) from err
+        self._async_clear_pending()
         self._pending_on = on
-        self._pending_since = time.monotonic()
+        self._cancel_pending_timeout = async_call_later(
+            self.hass, PENDING_POWER_TIMEOUT, self._async_pending_timed_out
+        )
         self.async_update_listeners()

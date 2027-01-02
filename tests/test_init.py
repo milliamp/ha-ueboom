@@ -233,9 +233,30 @@ async def test_unconfirmed_command_expires(
     await hass.services.async_call("switch", "turn_off", {ATTR_ENTITY_ID: SWITCH}, blocking=True)
     assert hass.states.get(SWITCH).state == STATE_OFF
 
-    with patch("custom_components.ueboom.coordinator.PENDING_POWER_TIMEOUT", 0):
-        await _advertise(hass, ADV_ON_PLUGGED_IN)
+    # The speaker keeps sending the same advertisement, which HA skips, so
+    # nothing but the timeout can correct the switch.
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=29))
+    await hass.async_block_till_done()
+    assert hass.states.get(SWITCH).state == STATE_OFF
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+    await hass.async_block_till_done()
     assert hass.states.get(SWITCH).state == STATE_ON
+
+
+async def test_new_command_restarts_timeout(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_gatt: dict[str, AsyncMock]
+) -> None:
+    """Only the newest command's timeout counts, and unloading cancels it."""
+    await _setup(hass, config_entry)
+    for service in ("turn_off", "turn_on", "turn_off"):
+        await hass.services.async_call("switch", service, {ATTR_ENTITY_ID: SWITCH}, blocking=True)
+    assert hass.states.get(SWITCH).state == STATE_OFF
+
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    assert hass.states.get(SWITCH).state == STATE_UNAVAILABLE
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
+    await hass.async_block_till_done()
+    assert hass.states.get(SWITCH).state == STATE_UNAVAILABLE
 
 
 async def test_unavailable_logged_once(
