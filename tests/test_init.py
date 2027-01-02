@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
+from homeassistant.components.bluetooth import async_address_present
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON
+from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -202,3 +204,65 @@ async def test_plugged_in_debounced(
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=11))
     await hass.async_block_till_done()
     assert hass.states.get(PLUGGED_IN).state == STATE_OFF
+
+
+async def test_command_confirmed_by_advertisement(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_gatt: dict[str, AsyncMock]
+) -> None:
+    """Once the speaker confirms a command, later changes show at once."""
+    await _setup(hass, config_entry)
+    await hass.services.async_call("switch", "turn_off", {ATTR_ENTITY_ID: SWITCH}, blocking=True)
+
+    # Still advertising the old state: keep showing the command.
+    await _advertise(hass, ADV_ON_PLUGGED_IN)
+    assert hass.states.get(SWITCH).state == STATE_OFF
+
+    await _advertise(hass, ADV_STANDBY)
+    assert hass.states.get(SWITCH).state == STATE_OFF
+
+    # Switched on with its own button, well within the pending timeout.
+    await _advertise(hass, ADV_ON)
+    assert hass.states.get(SWITCH).state == STATE_ON
+
+
+async def test_unconfirmed_command_expires(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_gatt: dict[str, AsyncMock]
+) -> None:
+    """A command the speaker never confirms gives way to what it advertises."""
+    await _setup(hass, config_entry)
+    await hass.services.async_call("switch", "turn_off", {ATTR_ENTITY_ID: SWITCH}, blocking=True)
+    assert hass.states.get(SWITCH).state == STATE_OFF
+
+    with patch("custom_components.ueboom.coordinator.PENDING_POWER_TIMEOUT", 0):
+        await _advertise(hass, ADV_ON_PLUGGED_IN)
+    assert hass.states.get(SWITCH).state == STATE_ON
+
+
+async def test_unavailable_logged_once(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_gatt: dict[str, AsyncMock],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Losing the speaker and getting it back are each logged once."""
+    caplog.set_level(logging.INFO, logger="custom_components.ueboom")
+    await _setup(hass, config_entry)
+    gone = f"My BOOM ({ADDRESS}) is unavailable"
+    back = f"My BOOM ({ADDRESS}) is available again"
+    assert gone not in caplog.text
+
+    # No scanner lists the speaker, so the next checks drop it.
+    for minutes in (10, 20):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=minutes))
+        await hass.async_block_till_done()
+    assert not async_address_present(hass, ADDRESS)
+    for entity_id in (SWITCH, BATTERY, AUDIO, PLUGGED_IN):
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+    assert caplog.text.count(gone) == 1
+    assert back not in caplog.text
+
+    await _advertise(hass, ADV_ON)
+    await _advertise(hass, ADV_STANDBY)
+    assert hass.states.get(SWITCH).state == STATE_OFF
+    assert caplog.text.count(gone) == 1
+    assert caplog.text.count(back) == 1

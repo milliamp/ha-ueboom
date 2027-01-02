@@ -49,6 +49,7 @@ class UEBoomCoordinator(PassiveBluetoothDataUpdateCoordinator):
         self.gatt_state: UEBoomState | None = None
         self._pending_on: bool | None = None
         self._pending_since = 0.0
+        self._unavailable_logged = False
 
     @property
     def is_on(self) -> bool | None:
@@ -60,12 +61,23 @@ class UEBoomCoordinator(PassiveBluetoothDataUpdateCoordinator):
         return self.boom.is_on
 
     @callback
+    def _async_handle_unavailable(self, service_info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        """Log once that the speaker is gone, then notify entities."""
+        if not self._unavailable_logged:
+            _LOGGER.info("%s (%s) is unavailable", self.entry.title, self.address)
+            self._unavailable_logged = True
+        super()._async_handle_unavailable(service_info)
+
+    @callback
     def _async_handle_bluetooth_event(
         self,
         service_info: bluetooth.BluetoothServiceInfoBleak,
         change: bluetooth.BluetoothChange,
     ) -> None:
         """Decode the advertisement, then notify entities."""
+        if self._unavailable_logged:
+            _LOGGER.info("%s (%s) is available again", self.entry.title, self.address)
+            self._unavailable_logged = False
         self.boom.set_ble_device_and_advertisement_data(
             service_info.device, service_info.advertisement
         )
