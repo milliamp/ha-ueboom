@@ -39,7 +39,9 @@ async def test_setup_and_entities(
     assert hass.states.get(SWITCH).state == STATE_ON
     assert hass.states.get(BATTERY).state == "100"
 
-    device = dr.async_get(hass).async_get_device(connections={(dr.CONNECTION_BLUETOOTH, ADDRESS)})
+    device = dr.async_get(hass).async_get_device_by_connection(
+        (dr.CONNECTION_BLUETOOTH, ADDRESS), config_entry.entry_id
+    )
     assert device is not None
     assert device.sw_version == "1.1.0.24"
     assert device.serial_number == "0000AB000XY0"
